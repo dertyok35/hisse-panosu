@@ -336,7 +336,10 @@ def tarama_bildir(klasor, secili):
     if anahtar in durum and not test:
         return
     adaylar, ustu50, toplam = [], 0, 0
-    sonun = max((r[-1][0] for r in secili.values()), default="")
+    sonlar = {}
+    for r in secili.values():
+        sonlar[r[-1][0]] = sonlar.get(r[-1][0], 0) + 1
+    sonun = max(sonlar, key=sonlar.get) if sonlar else ""   # en cok hissenin son gunu (tek bir sapkin tarih sayimi bozmasin)
     if not test and sonun != bugun:
         return   # bugunun mumu yok (tatil ya da veri gecikmesi)
     for kod, rows in secili.items():
@@ -371,7 +374,7 @@ def tarama_bildir(klasor, secili):
     f = lambda x, d=2: ("%.*f" % (d, x)).replace(".", ",")
     gen = (ustu50 / toplam * 100) if toplam else 0
     satirlar = ["\U0001F4CA Gün sonu aday listesi (%s)" % tr.strftime("%d.%m"),
-                "Piyasa genişliği: hisselerin %%%d'i 50 günlüğün üstünde%s." % (round(gen), " (zayıf piyasa, sinyaller daha az güvenilir)" if gen < 35 else "")]
+                "Piyasa genişliği: taranan %d hissenin %%%d'i 50 günlüğün üstünde%s." % (toplam, round(gen), " (zayıf piyasa, sinyaller daha az güvenilir)" if gen < 35 else "")]
     if adaylar:
         satirlar.append("20/50 günlüğü yukarı kesen + para girişi + hacim artışı:")
         for a in adaylar[:8]:
