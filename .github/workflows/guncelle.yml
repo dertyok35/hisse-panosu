@@ -2,9 +2,9 @@ name: Hisse Panosu güncelle
 
 on:
   schedule:
-    - cron: "0,30 7-14 * * 1-5"
-    - cron: "0 15 * * 1-5"
-  workflow_dispatch:
+    - cron: "0,30 7-14 * * 1-5"   # Hafta içi TR 10:00, 10:30 ... 17:30 (UTC 07:00-14:30)
+    - cron: "0 15 * * 1-5"        # Hafta içi TR 18:00 (UTC 15:00)
+  workflow_dispatch:          # Elle "Run workflow" ile de çalıştırılabilir
 
 permissions:
   contents: read
@@ -24,8 +24,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Bildirim durumunu geri yükle
+        uses: actions/cache@v4
+        with:
+          path: bildirim_durum.json
+          key: durum-${{ github.run_id }}
+          restore-keys: durum-
       - name: Veriyi çek ve panoyu üret
-        run: python Hisse_Panosu.py --build
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEVIYELER: ${{ secrets.SEVIYELER }}
+        run: python Hisse_Panosu_Yeni.py --build
       - name: Yayın klasörünü hazırla
         run: |
           mkdir site
