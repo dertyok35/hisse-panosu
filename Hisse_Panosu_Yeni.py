@@ -298,6 +298,97 @@ def telegram_bildir(klasor, secili):
             pass
     print("Telegram: %d mesaj gonderildi." % gonderilen)
 
+def _sma(x, n, i):
+    return sum(x[i - n + 1:i + 1]) / n
+
+def _rsi(c, n=14):
+    if len(c) < n + 2:
+        return None
+    g = l = 0.0
+    for i in range(1, n + 1):
+        d = c[i] - c[i - 1]
+        g += max(d, 0); l += max(-d, 0)
+    g /= n; l /= n
+    for i in range(n + 1, len(c)):
+        d = c[i] - c[i - 1]
+        g = (g * (n - 1) + max(d, 0)) / n; l = (l * (n - 1) + max(-d, 0)) / n
+    return 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+
+def tarama_bildir(klasor, secili):
+    """Gun sonu (kapanis sonrasi) aday listesi: 20/50 gunluk ortalamayi yukari kesen + para girisi (CMF>0) + hacim artisi olan hisseler.
+    Alim sinyali DEGILDIR; gecmis testte tutarli ustunluk gostermedi. Telegram bilgileri Secrets'tan gelir."""
+    tok, chat = os.environ.get("TELEGRAM_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not (tok and chat):
+        return
+    test = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    tr = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
+    bugun = tr.strftime("%Y-%m-%d")
+    if not test:
+        if tr.weekday() > 4 or tr.hour * 60 + tr.minute < 18 * 60 + 20:
+            return   # sadece kapanistan sonra, hafta ici
+    durum_dosya = klasor / "bildirim_durum.json"
+    try:
+        durum = json.loads(durum_dosya.read_text(encoding="utf-8"))
+    except Exception:
+        durum = {}
+    durum = {k: v for k, v in durum.items() if v == bugun}
+    anahtar = "tarama|" + bugun
+    if anahtar in durum and not test:
+        return
+    adaylar, ustu50, toplam = [], 0, 0
+    sonun = max((r[-1][0] for r in secili.values()), default="")
+    if not test and sonun != bugun:
+        return   # bugunun mumu yok (tatil ya da veri gecikmesi)
+    for kod, rows in secili.items():
+        if len(rows) < 201 or rows[-1][0] != sonun:
+            continue
+        c = [r[4] for r in rows]; h = [r[2] for r in rows]; l = [r[3] for r in rows]; v = [r[5] for r in rows]
+        i = len(c) - 1
+        s20, s50, s200 = _sma(c, 20, i), _sma(c, 50, i), _sma(c, 200, i)
+        toplam += 1
+        if c[i] > s50:
+            ustu50 += 1
+        if sum(c[j] * v[j] for j in range(i - 20, i)) / 20 < 5e6:
+            continue   # islem hacmi dusuk
+        va = sum(v[i - 20:i]) / 20
+        if va <= 0:
+            continue
+        mm = vv = 0.0
+        for j in range(i - 19, i + 1):
+            R = (h[j] - l[j]) or 1e-9
+            mm += ((c[j] - l[j]) - (h[j] - c[j])) / R * v[j]; vv += v[j]
+        cmf = mm / vv if vv else 0
+        hr = v[i] / va
+        rs = _rsi(c)
+        k20 = c[i - 1] <= _sma(c, 20, i - 1) and c[i] > s20
+        k50 = c[i - 1] <= _sma(c, 50, i - 1) and c[i] > s50
+        if not (k20 or k50) or cmf <= 0.05 or hr < 1.2 or rs is None or rs >= 75:
+            continue
+        trend = c[i] > s200 and s50 > s200
+        adaylar.append(dict(kod=kod, p=c[i], gun=(c[i] / c[i - 1] - 1) * 100, k="20+50" if (k20 and k50) else "20" if k20 else "50",
+                            cmf=cmf, hr=hr, trend=trend, skor=(2 if trend else 0) + min(hr, 3) + cmf * 5))
+    adaylar.sort(key=lambda a: -a["skor"])
+    f = lambda x, d=2: ("%.*f" % (d, x)).replace(".", ",")
+    gen = (ustu50 / toplam * 100) if toplam else 0
+    satirlar = ["\U0001F4CA Gün sonu aday listesi (%s)" % tr.strftime("%d.%m"),
+                "Piyasa genişliği: hisselerin %%%d'i 50 günlüğün üstünde%s." % (round(gen), " (zayıf piyasa, sinyaller daha az güvenilir)" if gen < 35 else "")]
+    if adaylar:
+        satirlar.append("20/50 günlüğü yukarı kesen + para girişi + hacim artışı:")
+        for a in adaylar[:8]:
+            satirlar.append("%s%s %s · %s ₺ (%s%%) · SMA%s · CMF %s · hacim %s×" % (
+                "\u2B06\uFE0F" if a["trend"] else "\u25AB\uFE0F", "", a["kod"], f(a["p"]), ("+" if a["gun"] >= 0 else "") + f(a["gun"], 1), a["k"], f(a["cmf"]), f(a["hr"], 1)))
+        satirlar.append("\u2B06\uFE0F = uzun vadeli trend de yukarı. Toplam %d aday." % len(adaylar))
+    else:
+        satirlar.append("Bugün koşulları sağlayan aday yok.")
+    satirlar.append("Alım sinyali değildir. Geçmiş testte bu tür sinyaller piyasadan tutarlı biçimde iyi çıkmadı; yatırım tavsiyesi değildir.")
+    try:
+        tg_gonder(tok, chat, "\n".join(satirlar))
+        durum[anahtar] = bugun
+        durum_dosya.write_text(json.dumps(durum), encoding="utf-8")
+        print("Telegram tarama: %d aday listelendi." % min(len(adaylar), 8))
+    except Exception as e:
+        print("Telegram tarama gonderilemedi: %s" % type(e).__name__)
+
 def main():
     klasor = pathlib.Path(__file__).resolve().parent
     ek = klasor / "hisseler.txt"
@@ -375,6 +466,7 @@ def main():
     yaz_pwa(klasor)
     print("\nHazir: %d hisse." % len(secili))
     telegram_bildir(klasor, secili)
+    tarama_bildir(klasor, secili)
     if BUILD:
         return
     sunucu_baslat(klasor, port)
