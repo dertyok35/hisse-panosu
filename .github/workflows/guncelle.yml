@@ -2,9 +2,9 @@ name: Hisse Panosu güncelle
 
 on:
   schedule:
-    - cron: "0,30 7-14 * * 1-5"
-    - cron: "0 15 * * 1-5"
-  workflow_dispatch:
+    - cron: "0,30 7-14 * * 1-5"   # Hafta içi TR 10:00, 10:30 ... 17:30 (UTC 07:00-14:30)
+    - cron: "0,30 15 * * 1-5"        # Hafta içi TR 18:00 (UTC 15:00)
+  workflow_dispatch:          # Elle "Run workflow" ile de çalıştırılabilir
 
 permissions:
   contents: read
