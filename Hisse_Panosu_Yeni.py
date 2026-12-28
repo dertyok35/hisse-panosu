@@ -206,6 +206,16 @@ def cek(t):
                         continue
                     gun = datetime.datetime.utcfromtimestamp(ts + off).strftime("%Y-%m-%d")
                     rows.append([gun, round(o, 2), round(h, 2), round(l, 2), round(c, 2), int(v or 0)])
+                # Yahoo son gunun mumunu bazen bos verir: botla ayni sekilde anlik fiyattan tamamla
+                m = r["meta"]
+                fiyat, zaman = m.get("regularMarketPrice"), m.get("regularMarketTime")
+                if rows and fiyat and zaman:
+                    gun = datetime.datetime.utcfromtimestamp(zaman + off).strftime("%Y-%m-%d")
+                    if gun > rows[-1][0]:
+                        onceki = rows[-1][4]
+                        rows.append([gun, onceki, round(m.get("regularMarketDayHigh") or max(onceki, fiyat), 2),
+                                     round(m.get("regularMarketDayLow") or min(onceki, fiyat), 2), round(fiyat, 2),
+                                     int(m.get("regularMarketVolume") or 0)])
                 if len(rows) < 300:
                     if len(rows) >= 2:
                         KISA[t] = [[rows[-2][0], rows[-2][4]], [rows[-1][0], rows[-1][4]]]
