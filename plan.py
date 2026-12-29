@@ -23,6 +23,10 @@ def mumlar(kod, dilim):
     a = [[o, h, l, c, v or 0, t] for t, o, h, l, c, v in
          zip(r["timestamp"], q["open"], q["high"], q["low"], q["close"], q["volume"])
          if None not in (o, h, l, c)]
+    if dilim == "1d":  # Yahoo son günün mumunu boş verirse anlık fiyattan tamamla (bot ve panel ile aynı)
+        ek = B.eksik_gun(r)
+        if ek:
+            a.append([*ek[1:], r["meta"]["regularMarketTime"]])
     if dilim == "4h":  # her günün saatlik mumlarını 4'erli birleştir
         gunler, b = {}, []
         for m in a:
@@ -81,10 +85,11 @@ def plan_yap(kod, dilim):
     tepe, dip = B.seviyeler.pivotlar(a[-120:])
     destek = max((v for _, v in dip if v < fiyat), default=min(m[2] for m in a[-30:]))
     giris = [destek, destek + .4 * atr]
-    stop = destek - .3 * atr
-    taban = max(fiyat, giris[1] + (giris[1] - stop))  # hedef en az 1 risk uzakta
+    stop = min(destek - .3 * atr, giris[1] - atr)  # girişten en az 1 ATR
+    taban = max(fiyat, giris[1]) * 1.005
+    direncler = B.seviyeler.destek_direnc(a)[1]  # aradaki gerçek dirençler atlanmaz
     hedef = []
-    for _, v in sorted(tepe, key=lambda x: x[1]):
+    for v in sorted([x for _, x in tepe] + direncler):
         if v > taban and (not hedef or v - hedef[-1] > .5 * atr):
             hedef.append(v)
     hedef = hedef[:3] or [taban + (giris[1] - stop)]
@@ -160,6 +165,9 @@ def senaryolar(a, p):
              f"   1. hedefte bir kısmını satıp zarar kesi alış fiyatına çekmek riski azaltır.\n"
              f"❌ {s(p['stop'])} altında kapanış: plan iptal, ekleme yapılmaz. "
              + (f"Sıradaki destek {s(sonraki)}." if sonraki else "Altında yakın destek görünmüyor."))
+    oran = (p["hedef"][0] - ust) / max(ust - p["stop"], 1e-9)
+    b.append(f"<b>Onay girişinden ({s(ust)}) risk/kazanç: 1 / {s(oran, 1)}</b>"
+             + (" ⚠️ zayıf, bu planla girmeye değmez" if oran < 1.5 else ""))
     return "\n\n".join(b)
 
 

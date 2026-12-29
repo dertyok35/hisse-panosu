@@ -106,6 +106,10 @@ KOSULLAR = {
 ADLAR = {"mom": "🚀 Momentum", "den": "⚖️ Dengeli"}
 MODELLER = {t: (ADLAR[t], lambda m, t=t: all(f(m) for _, f in KOSULLAR[t])) for t in KOSULLAR}
 
+# Panel kararı listeleri: koşul olcumler ile değil, tara() içinde karar() ile belirlenir
+PANEL_LISTE = {"gir": ("🟢 Panel: GİR", "GİR"), "haz": ("🟡 Panel: HAZIRLAN", "HAZIRLAN")}
+MODELLER.update({t: (ad, lambda m: False) for t, (ad, _) in PANEL_LISTE.items()})
+
 
 def neden_metni(kod):
     a = B.gunluk_satirlar(kod)
@@ -127,7 +131,8 @@ def karar(a):
     m = olcumler(a)
     f = m["f"]
     destek, direnc = B.seviyeler.destek_direnc(a)
-    oran = ((direnc[0] - f) / max(f - destek[0], 1e-9)) if destek and direnc else 0
+    stop = min(destek[0] - .3 * m["atr"], f - m["atr"]) if destek else 0  # en az 1 ATR
+    oran = (direnc[0] - f) / max(f - stop, 1e-9) if destek and direnc else 0
     yon = [f > m["e20"], f > m["e50"], f > m["e200"], f > m["e100"], m["e20"] > m["e50"],
            m["egim"] > 0, m["macd"] > m["sinyal"]]
     konum = [f - m["e20"] <= 1.5 * m["atr"], m["rsi"] < 70, oran >= 1.5, bool(destek), f > m["kijun"], m["sk"] < 80]
@@ -153,7 +158,8 @@ def panel_metni(uid, kod):
     if direnc and destek:
         satir.append(f"\nYakın direnç {s(direnc[0])}, destek {s(destek[0])}, risk/kazanç 1 / {s(oran, 1)}")
     if sonuc.endswith("GİR"):
-        stop = destek[0] - .3 * (sum(r[1] - r[2] for r in a[-14:]) / 14)
+        atr = sum(r[1] - r[2] for r in a[-14:]) / 14
+        stop = min(destek[0] - .3 * atr, f - atr)
         satir.append(f"Zarar kes: {s(stop)} altında kapanış\nHedefler: {' / '.join(map(s, direnc))}")
     else:
         satir.append(f"Geri çekilme planı: alım {s(p['giris'][0])} – {s(p['giris'][1])}, zarar kes {s(p['stop'])}")
@@ -203,7 +209,10 @@ def tara():
                 if len(a) < 100:
                     return None
                 m = olcumler(a)
-                return kod, a[-1][5], m["f"], [k for k, (_, kural) in MODELLER.items() if kural(m)]
+                uyan = [k for k, (_, kural) in MODELLER.items() if kural(m)]
+                sonuc = karar(a)[0].split()[-1]
+                uyan += [k for k, (_, ad) in PANEL_LISTE.items() if ad == sonuc]
+                return kod, a[-1][5], m["f"], uyan
             except Exception:
                 return None
 
@@ -227,12 +236,12 @@ def tara():
 def model_metni(tur):
     v = tara()
     liste = v["model"][tur]
-    diger = {k for t, l in v["model"].items() if t != tur for k in l}
+    diger = {k for t, l in v["model"].items() if t != tur and t in KOSULLAR and tur in KOSULLAR for k in l}
     satir = [f"<b>{MODELLER[tur][0]}</b>: {len(liste)} hisse",
              f"Veri günü {'.'.join(reversed(v['gun'].split('-')))} · {v['say']} hisse tarandı", ""]
-    for kod in sorted(liste, key=lambda k: (k not in diger, k))[:30]:
+    for kod in sorted(liste, key=lambda k: (k not in diger, k))[:60]:
         satir.append(f"<b>{kod}</b> {B.sayi(liste[kod])}" + (" ⭐ iki modelde" if kod in diger else ""))
-    satir.append("\nAyrıntı için: /panel KOD\n<i>Liste alım sinyali değildir.</i>")
+    satir.append("\nAyrıntı için hisse düğmesine dokunun.\n<i>Liste alım sinyali değildir.</i>")
     return "\n".join(satir)
 
 
@@ -252,8 +261,12 @@ def gecmis_metni():
     return "\n".join(satir)
 
 
-def model_dugmeleri():
+def model_dugmeleri(tur=None):
     kb = B.types.InlineKeyboardMarkup(row_width=2)
+    if tur in MODELLER:  # listedeki her hisse için panel düğmesi
+        kodlar = sorted(tara()["model"][tur])[:60]
+        for i in range(0, len(kodlar), 3):
+            kb.row(*[B._dugme(f"🚦 {k}", f"pn|{k}") for k in kodlar[i:i + 3]])
     kb.add(*[B._dugme(v[0], f"pm|{k}") for k, v in MODELLER.items()])
     kb.row(B._dugme("📒 Sonuç takibi", "pm|gecmis"))
     return kb
@@ -328,7 +341,7 @@ def kur(bot_modul, plan_modul):
         def calis():
             try:
                 bot.send_message(chat, gecmis_metni() if deger == "gecmis" else model_metni(deger),
-                                 reply_markup=model_dugmeleri())
+                                 reply_markup=model_dugmeleri(deger))
             except Exception as ex:
                 traceback.print_exc()
                 bot.send_message(chat, f"Tarama yapılamadı: {type(ex).__name__}")
